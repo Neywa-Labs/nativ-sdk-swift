@@ -47,6 +47,12 @@ standard expert cache when the budget is too small for shared buffers. On
 MiniCPM-V and Gemma 4, set `deferVisionWeights: true` to keep vision weights out
 of memory until the first image prompt. Both options default to `false`.
 
+When a complete single-token expert selection fits in shared buffers, decode
+uses the original router order without gathering and scattering activations.
+Complete projection groups are submitted together; partial batches retain
+the synchronization required to reuse their slots safely. These optimizations
+preserve the checkpoint precision and configured cache budget.
+
 ```swift
 let model = try await NativModel.loadModel(
     from: .directory(modelDirectory),

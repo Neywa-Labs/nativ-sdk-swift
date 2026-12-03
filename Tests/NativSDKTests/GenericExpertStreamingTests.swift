@@ -226,50 +226,56 @@ final class GenericExpertStreamingTests: XCTestCase {
     }
 
     func testSharedProjectionBuffersPreservePrefillDecodeAndEviction() throws {
-        for mode: QuantizationMode? in [nil, .affine, .mxfp4, .nvfp4] {
-            func make() -> ExpertProjectionFixture {
-                ExpertProjectionFixture(
-                    SwitchGLU(
-                        inputDims: 256, hiddenDims: 64,
-                        numExperts: 16, bias: true))
-            }
-            let resident = make()
-            resident.update(parameters: resident.parameters().mapValues { $0.asType(.bfloat16) })
-            let group = mode == .nvfp4 ? 16 : 32
-            if let mode {
-                try quantizeByParent(model: resident) { _, module in
-                    module is SwitchLinear ? (group, 4, mode) : nil
+        for (mode, bits): (QuantizationMode?, Int) in [
+            (nil, 4), (.affine, 3), (.affine, 4), (.mxfp4, 4), (.nvfp4, 4),
+        ] {
+            for batchSize in [2, 8] {
+                func make() -> ExpertProjectionFixture {
+                    ExpertProjectionFixture(
+                        SwitchGLU(
+                            inputDims: 256, hiddenDims: 64,
+                            numExperts: 16, bias: true))
                 }
-            }
-            let directory = try directory()
-            try checkpoint(resident, at: directory)
-            let streamed = make()
-            let budget = 1024 * 1024
-            try CheckpointLoader.load(
-                modelDirectory: directory, model: streamed,
-                quantization: mode.map { .init(groupSize: group, bits: 4, mode: $0) },
-                expertStreaming: .init(
-                    cacheSizeBytes: budget, prefetch: true,
-                    expertBatchSize: 2, sharedExpertBuffers: true))
-            let projection = try XCTUnwrap(
-                streamed.modules().compactMap { $0 as? StreamingSwitchLinear }.first)
-            // More selected experts than the batch size exercise pool reuse while
-            // sibling projection results are still lazy. Alternating routes evicts
-            // old slots while speculative reads use the same cache.
-            for (length, first) in [(32, 0), (1, 0), (1, 8), (1, 0), (64, 8), (1, 4)] {
-                let input = MLXRandom.normal([1, length, 256]).asType(.bfloat16)
-                let ids = MLXArray(
-                    (0 ..< length * 6).map { UInt32((first + $0) % 16) }, [1, length, 6])
-                let expected = (resident.experts as! SwitchGLU)(input, ids)
-                let actual = (streamed.experts as! SwitchGLU)(input, ids)
-                eval(expected, actual)
-                try InferenceErrorCheck(streamed).check()
-                XCTAssertTrue(
-                    arrayEqual(expected, actual).item(Bool.self),
-                    "mode=\(String(describing: mode)), length=\(length)")
-                XCTAssertLessThanOrEqual(projection.schedule.store.residentBytes, budget)
-                projection.schedule.evaluation.flush()
-                XCTAssertEqual(projection.schedule.evaluation.pendingWeightBytes, 0)
+                let resident = make()
+                resident.update(parameters: resident.parameters().mapValues { $0.asType(.bfloat16) })
+                let group = mode == .nvfp4 ? 16 : 32
+                if let mode {
+                    try quantizeByParent(model: resident) { _, module in
+                        module is SwitchLinear ? (group, bits, mode) : nil
+                    }
+                }
+                let directory = try directory()
+                try checkpoint(resident, at: directory)
+                let streamed = make()
+                let budget = 1024 * 1024
+                try CheckpointLoader.load(
+                    modelDirectory: directory, model: streamed,
+                    quantization: mode.map { .init(groupSize: group, bits: bits, mode: $0) },
+                    expertStreaming: .init(
+                        cacheSizeBytes: budget, prefetch: true,
+                        expertBatchSize: batchSize, sharedExpertBuffers: true))
+                let projection = try XCTUnwrap(
+                    streamed.modules().compactMap { $0 as? StreamingSwitchLinear }.first)
+                // Cover partial batches and the complete-selection fast path.
+                // Repeated, unsorted IDs must retain their original routing order
+                // while alternating routes evict slots used by lazy siblings.
+                for (length, first) in [(32, 0), (1, 0), (1, 8), (1, 0), (64, 8), (1, 4)] {
+                    let input = MLXRandom.normal([1, length, 256]).asType(.bfloat16)
+                    let ids = MLXArray(
+                        (0..<length * 6).map {
+                            UInt32((first + (length == 1 ? [3, 0, 3, 7, 1, 7][$0] : $0)) % 16)
+                        }, [1, length, 6])
+                    let expected = (resident.experts as! SwitchGLU)(input, ids)
+                    let actual = (streamed.experts as! SwitchGLU)(input, ids)
+                    eval(expected, actual)
+                    try InferenceErrorCheck(streamed).check()
+                    XCTAssertTrue(
+                        arrayEqual(expected, actual).item(Bool.self),
+                        "mode=\(String(describing: mode)), bits=\(bits), batch=\(batchSize), length=\(length)")
+                    XCTAssertLessThanOrEqual(projection.schedule.store.residentBytes, budget)
+                    projection.schedule.evaluation.flush()
+                    XCTAssertEqual(projection.schedule.evaluation.pendingWeightBytes, 0)
+                }
             }
         }
     }
