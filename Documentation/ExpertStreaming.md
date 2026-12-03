@@ -37,7 +37,7 @@ a model, load it without expert streaming.
 MiniCPM-V 4.7 and Gemma 4 use router lookahead for expert prefetching. The
 generic MoE path uses recent routing history. The model's router still selects
 which experts run. Router lookahead follows the approach described in
-[OpenBMB's expert-prefetching proposal](https://github.com/OpenBMB/llama.cpp-omni/blob/main/docs/les/lookahead-expert-scheduling.md).
+[OpenBMB's Lookahead Expert Scheduling (LES) proposal](https://github.com/OpenBMB/llama.cpp-omni/blob/main/docs/les/lookahead-expert-scheduling.md).
 
 ## Shared expert buffers
 
