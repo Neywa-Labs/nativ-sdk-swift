@@ -179,7 +179,7 @@ final class ExpertProjectionSchedule {
             if let cached = routedIndices[identity] {
                 assignments = cached.1
             } else {
-                let values = indices.asArray(Int.self)
+                let values = ExpertWeightStore.hostIndices(indices)
                 routedIndices[identity] = (indices, values)
                 assignments = values
             }
@@ -221,7 +221,7 @@ final class ExpertProjectionSchedule {
         guard count > 0 else { return }
         let routed =
             assignments.map { Array($0.suffix(count)) }
-            ?? indices.flattened()[(-count)...].asArray(Int.self)
+            ?? ExpertWeightStore.hostIndices(indices.flattened()[(-count)...])
         recentExperts[projection] = routed
         guard let next = successor[projection] else { return }
         let predicted = groups[next] == groups[projection] ? routed : recentExperts[next] ?? []
@@ -255,13 +255,12 @@ final class ExpertEvaluationBatch {
     }
 
     func append(_ output: MLXArray, weightBytes: Int, pipelined: Bool) {
-        // Pipeline shared buffers and partial projections while the CPU stages
-        // sibling or remaining batches. Complete packed projections stay lazy.
+        // Pipeline partial projections while the CPU stages remaining batches.
+        // Complete projections stay lazy so sibling gate/up/down operations can
+        // be submitted together, including when their weights use shared slots.
         // Capture this scatter's graph separately from later output[rows] updates.
         let submitted = output.reshaped(output.shape)
-        if (pipelined || (weightBytes == 0 && !pinnedCaches.isEmpty))
-            && weightBytes < byteLimit - pendingWeightBytes
-        {
+        if pipelined && weightBytes < byteLimit - pendingWeightBytes {
             asyncEval(submitted)
         }
         outputs.append(submitted)

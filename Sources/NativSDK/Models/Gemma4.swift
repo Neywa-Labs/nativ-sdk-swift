@@ -1077,7 +1077,7 @@ final class Gemma4TextDecoderLayer: Module {
             if experts?.expertStore?.options.sharedExpertBuffers == true {
                 nextPrediction = (store, nextExperts.layerIndex, predicted)
             } else {
-                store.prefetch(layer: nextExperts.layerIndex, experts: predicted.asArray(Int.self))
+                store.prefetch(layer: nextExperts.layerIndex, experts: ExpertWeightStore.hostIndices(predicted))
             }
         }
 
@@ -1098,7 +1098,7 @@ final class Gemma4TextDecoderLayer: Module {
                 // Both routers depend on the same completed attention output.
                 // One evaluation also finishes the previous layer's pinned experts.
                 eval(topKIndices, predicted)
-                store.prefetch(layer: layer, experts: predicted.asArray(Int.self))
+                store.prefetch(layer: layer, experts: ExpertWeightStore.hostIndices(predicted))
             }
             var sparse = preFeedforwardLayerNorm2(h)
             sparse = experts(sparse, topKIndices: topKIndices, topKWeights: topKWeights)

@@ -1621,7 +1621,7 @@ private enum MiniCPMVLanguage {
             {
                 let predicted = next.predictions(predictionInput)
                 eval(indices, predicted)
-                nextStore.prefetch(layer: next.layerIndex, experts: predicted.asArray(Int.self))
+                nextStore.prefetch(layer: next.layerIndex, experts: ExpertWeightStore.hostIndices(predicted))
             }
             let outputs: MLXArray
             if let expertStore {
@@ -1636,7 +1636,7 @@ private enum MiniCPMVLanguage {
 
         func predict(_ x: MLXArray) {
             guard let expertStore, expertStore.options.prefetch else { return }
-            expertStore.prefetch(layer: layerIndex, experts: predictions(x).asArray(Int.self))
+            expertStore.prefetch(layer: layerIndex, experts: ExpertWeightStore.hostIndices(predictions(x)))
         }
 
         private func predictions(_ x: MLXArray) -> MLXArray {

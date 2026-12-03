@@ -618,6 +618,16 @@ final class ExpertWeightStore: @unchecked Sendable {
         return project(activated, "down_proj")
     }
 
+    /// Read routing IDs in their native dtype, avoiding a GPU integer conversion
+    /// and an additional synchronization before scheduling expert reads.
+    static func hostIndices(_ indices: MLXArray) -> [Int] {
+        switch indices.dtype {
+        case .uint32: indices.asArray(UInt32.self).map(Int.init)
+        case .int32: indices.asArray(Int32.self).map(Int.init)
+        default: indices.asArray(Int.self)
+        }
+    }
+
     /// A gathered projection with the same broadcasting contract as SwitchLinear.
     /// Activations, router weights, expert scales and input transforms stay in the model.
     func project(
@@ -641,7 +651,7 @@ final class ExpertWeightStore: @unchecked Sendable {
         }
         let shape = indices.shape + [x.dim(-2), outputSize]
         guard failure == nil else { return .zeros(shape, dtype: dtype) }
-        let assignments = assignments ?? indices.asArray(Int.self)
+        let assignments = assignments ?? Self.hostIndices(indices)
         guard assignments.allSatisfy({ (0 ..< expertCount).contains($0) }) else {
             record(Self.invalid("router selected an invalid expert"))
             return .zeros(shape, dtype: dtype)
@@ -656,7 +666,7 @@ final class ExpertWeightStore: @unchecked Sendable {
             && assignments.count >= 16 && assignments.count / expertCount >= 4
         let input = broadcast(x, to: indices.shape + [rowsPerAssignment, inputSize])
             .reshaped(-1, rowsPerAssignment, inputSize)
-        let output = MLXArray.zeros(
+        var output = MLXArray.zeros(
             [assignments.count, rowsPerAssignment, outputSize], dtype: dtype)
         var slots: [Int: [Int]] = [:]
         for (slot, expert) in assignments.enumerated() { slots[expert, default: []].append(slot) }
@@ -727,8 +737,20 @@ final class ExpertWeightStore: @unchecked Sendable {
                             repeating: UInt32(packedSlots == nil ? mapped[index] : index),
                             count: selected.count)
                     }
+                    // A complete single-token selection already has the router's
+                    // order. Map weight slots to that order instead of gathering
+                    // activations and scattering the projection back into place.
+                    let directDecode =
+                        direct != nil && !sortedIndices && rowsPerAssignment == 1
+                        && indices.ndim > 0 && indices.size == indices.dim(-1)
+                        && batches.count == 1
+                    if directDecode {
+                        let mapping = Dictionary(uniqueKeysWithValues: zip(batch, mapped))
+                        positions = Array(assignments.indices)
+                        local = assignments.map { UInt32(mapping[$0]!) }
+                    }
                     let rows = MLXArray(positions)
-                    var selectedInput = input[rows]
+                    var selectedInput = directDecode ? input : input[rows]
                     if spec.quantization["weight"] != nil, quantizedMatrix {
                         // Rare experts can leave a packed batch below GatherQMM's
                         // matrix threshold. Duplicate its last row, then discard the
@@ -758,7 +780,7 @@ final class ExpertWeightStore: @unchecked Sendable {
                             sortedIndices: quantizedMatrix)
                     } else {
                         result = gatherMM(
-                            input[rows], weight.swappedAxes(-1, -2), rhsIndices: selected,
+                            selectedInput, weight.swappedAxes(-1, -2), rhsIndices: selected,
                             sortedIndices: sortedIndices)
                     }
                     if let global {
@@ -770,7 +792,11 @@ final class ExpertWeightStore: @unchecked Sendable {
                     if let bias = tensor("bias") {
                         result = result + bias[selected].expandedDimensions(axis: -2)
                     }
-                    output[rows] = result[..<positions.count]
+                    if directDecode {
+                        output = result
+                    } else {
+                        output[rows] = result[..<positions.count]
+                    }
                     if let evaluation {
                         evaluation.append(
                             output, weightBytes: weightBytes, pipelined: batches.count > 1)
@@ -790,7 +816,7 @@ final class ExpertWeightStore: @unchecked Sendable {
     /// Evaluate selected experts in bounded batches, preserving the router slot order.
     func selectedExperts(_ x: MLXArray, indices: MLXArray, layer: Int) -> MLXArray {
         let topK = indices.dim(-1)
-        let assignments = indices.asArray(Int.self)
+        let assignments = Self.hostIndices(indices)
         // Router readback normally completes these dependent outputs already.
         // Evaluate explicitly for callers with independent routing inputs too,
         // then release pins instead of reserving them until the next token.
@@ -812,6 +838,19 @@ final class ExpertWeightStore: @unchecked Sendable {
             if singleToken { _ = try self.slots(layer: layer) }
             let experts = readyFirst(layer: layer, experts: slots.keys.sorted())
             let batchSize = batchSize(layer: layer, singleToken: singleToken)
+            if singleToken, layerSlotCaches[layer] != nil, !experts.isEmpty,
+                experts.count <= batchSize
+            {
+                let mapping = Dictionary(
+                    uniqueKeysWithValues: experts.enumerated().map { ($0.element, $0.offset) })
+                let result = try apply(
+                    broadcast(flat, to: [assignments.count, flat.dim(-1)]), layer: layer,
+                    experts: experts, expertIndices: assignments.map { mapping[$0]! },
+                    singleToken: true).asType(x.dtype)
+                asyncEval(result)
+                pendingExpertOutputs[layer] = result
+                return result.reshaped(x.shape.dropLast() + [topK, x.dim(-1)])
+            }
             for start in stride(from: 0, to: experts.count, by: batchSize) {
                 let batch = Array(experts[start ..< min(start + batchSize, experts.count)])
                 var positions: [Int] = []
@@ -826,19 +865,9 @@ final class ExpertWeightStore: @unchecked Sendable {
                 output[MLXArray(positions)] = try apply(
                     flat[rows], layer: layer, experts: batch, expertIndices: expertIndices,
                     singleToken: singleToken)
-                // A single decode batch can remain pinned until the next layer's
-                // router readback completes its dependent hidden-state graph. Submit
-                // it now while the CPU constructs the rest of the layer. Prefill and
-                // multi-batch calls retain the explicit reuse fence.
-                if layerSlotCaches[layer] != nil, flat.dim(0) == 1, experts.count <= batchSize,
-                    options.sharedExpertBuffers
-                {
-                    asyncEval(output)
-                    pendingExpertOutputs[layer] = output
-                } else {
-                    eval(output)
-                    layerSlotCaches[layer]?.releasePins()
-                }
+                // Prefill and partial selections must finish before reusing slots.
+                eval(output)
+                layerSlotCaches[layer]?.releasePins()
             }
         } catch {
             record(error)

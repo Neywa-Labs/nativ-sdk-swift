@@ -37,7 +37,7 @@ a model, load it without expert streaming.
 MiniCPM-V 4.7 and Gemma 4 use router lookahead for expert prefetching. The
 generic MoE path uses recent routing history. The model's router still selects
 which experts run. Router lookahead follows the approach described in
-[OpenBMB's Lookahead Expert Scheduling (LES) proposal](https://github.com/OpenBMB/llama.cpp-omni/blob/main/docs/les/lookahead-expert-scheduling.md).
+[OpenBMB's expert-prefetching proposal](https://github.com/OpenBMB/llama.cpp-omni/blob/main/docs/les/lookahead-expert-scheduling.md).
 
 ## Shared expert buffers
 
@@ -46,6 +46,12 @@ that support them, including MiniCPM-V 4.7 and Gemma 4. The model uses the
 standard expert cache when the budget is too small for shared buffers. On
 MiniCPM-V and Gemma 4, set `deferVisionWeights: true` to keep vision weights out
 of memory until the first image prompt. Both options default to `false`.
+
+When a complete single-token expert selection fits in shared buffers, decode
+uses the original router order without gathering and scattering activations.
+Complete projection groups are submitted together; partial batches retain
+the synchronization required to reuse their slots safely. These optimizations
+preserve the checkpoint precision and configured cache budget.
 
 ```swift
 let model = try await NativModel.loadModel(
