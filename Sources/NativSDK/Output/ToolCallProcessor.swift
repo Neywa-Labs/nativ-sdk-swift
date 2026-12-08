@@ -743,18 +743,18 @@ class ToolCallProcessor {
                 return leadingToken
             }
 
-            guard let endTag = parser.endTag else {
+            guard parser.endTag != nil else {
                 return leadingToken
             }
 
             // `<tool_call>` frames close only after a structurally complete
             // payload, so a literal close marker inside a JSON string argument
             // cannot truncate the frame and expose its suffix as new input.
-            // Other dialects keep the first textual close their parsers use.
+            // Other dialects use their parser's native frame boundary.
             let frameEnd =
                 usesStructuralToolCallFrame
                 ? ToolCallFrameScanner.frameEnd(in: toolCallBuffer)
-                : toolCallBuffer.range(of: endTag).map(\.upperBound)
+                : parser.frameEnd(in: toolCallBuffer)
 
             if let frameEnd {
                 let bufferedToolCall = String(toolCallBuffer[..<frameEnd])

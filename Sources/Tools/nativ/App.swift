@@ -1381,6 +1381,8 @@ private enum Usage {
             use the options above.
             LFM2 MoE uses MXFP4 experts and affine 8-bit routers. MiniCPM-V 4.7 preserves
             routed experts and uses affine 8-bit routers and vision/projector linears.
+            MiniCPM5 MoE uses affine 3-bit experts and 4-bit resident projections,
+            retaining floating-point routers.
             Named mixed-bit recipes use affine group size 64 and cannot be combined with
             --bits, --group-size or --mode. They give embeddings, the output head and
             selected value/down projections more bits, following Python's layer schedule.

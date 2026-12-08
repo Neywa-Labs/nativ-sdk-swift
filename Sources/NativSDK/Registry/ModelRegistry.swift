@@ -374,6 +374,7 @@ struct ModelRegistry: Sendable {
         "mimo_v2_flash": model(MiMoV2FlashConfiguration.self, MiMoV2FlashModel.init),
         "minicpm": model(MiniCPMConfiguration.self, MiniCPMModel.init),
         "minicpm3": model(MiniCPM3Configuration.self, MiniCPM3Model.init),
+        "minicpm5_moe": model(MiniCPM5Configuration.self, MiniCPM5.init),
         "minicpmo": model(MiniCPMOConfiguration.self, MiniCPMO.init),
         "minicpmv4_6": model(MiniCPMVConfiguration.self, MiniCPMV.init),
         "minicpm_ocr": model(MiniCPMVConfiguration.self, MiniCPMV.init),

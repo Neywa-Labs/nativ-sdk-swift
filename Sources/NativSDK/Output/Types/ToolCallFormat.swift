@@ -21,6 +21,9 @@ public enum ToolCallFormat: String, Hashable, Sendable, Codable, CaseIterable {
     /// Example: `<tool_call><function=name><parameter=key>value</parameter></function></tool_call>`
     case xmlFunction = "xml_function"
 
+    /// MiniCPM5 named function/param XML, with CDATA argument values.
+    case minicpm5
+
     /// Qwen 3.5's XML function format with a framed Hermes-JSON compatibility dialect.
     ///
     /// Qwen 3.5 is prompted to emit `xmlFunction`, but can sporadically emit the
