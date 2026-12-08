@@ -21,6 +21,9 @@ protocol ToolCallParser: Sendable {
     /// Returns `nil` for inline formats that don't use wrapper tags.
     var endTag: String? { get }
 
+    /// End of a complete native frame, excluding terminators inside quoted payloads.
+    func frameEnd(in text: String) -> String.Index?
+
     /// Whether an unframed JSON object is native call syntax for this parser.
     var supportsBareJSON: Bool { get }
 
@@ -40,6 +43,9 @@ protocol ToolCallParser: Sendable {
 }
 
 extension ToolCallParser {
+    func frameEnd(in text: String) -> String.Index? {
+        endTag.flatMap { text.range(of: $0)?.upperBound }
+    }
     func parseCalls(content: String, tools: [[String: any Sendable]]?) -> [ToolCall] {
         parse(content: content, tools: tools).map { [$0] } ?? []
     }
@@ -72,6 +78,8 @@ extension ToolCallFormat {
                 startTag: "<|tool_call_start|>", endTag: "<|tool_call_end|>")
         case .xmlFunction:
             return XMLFunctionParser(startTag: "<tool_call>", endTag: "</tool_call>")
+        case .minicpm5:
+            return MiniCPM5ToolCallParser()
         case .qwen35:
             return Qwen35ToolCallParser(startTag: "<tool_call>", endTag: "</tool_call>")
         case .glm4:
@@ -128,7 +136,7 @@ extension ToolCallFormat {
                 tokenizer: tokenizer, tools: tools, stopStrings: stopStrings,
                 toolCallPolicy: toolCallPolicy)
 
-        case .json, .lfm2, .xmlFunction, .qwen35, .glm4, .ling3, .gemma, .gemma4, .kimiK2,
+        case .json, .lfm2, .xmlFunction, .minicpm5, .qwen35, .glm4, .ling3, .gemma, .gemma4, .kimiK2,
             .minimaxM2,
             .mistral, .llama3:
             return nil

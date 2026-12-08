@@ -95,6 +95,7 @@ Choose a model size and quantization that fit your available memory.
 | MiniCPM-OCR Jev | [MiniCPMOCRJev](MiniCPMOCRJev/README.md) |
 | OXR-1.0 | [OXR](OXR/README.md) |
 | Nemotron 3.5 Parse | [NemotronParse35](NemotronParse35/README.md) |
+| MiniCPM5 MoE | [MiniCPM5](MiniCPM5/README.md) |
 | MiniCPM-V | [MiniCPMV](MiniCPMV/README.md) |
 | MiniMax-H3-Image | [MiniMaxH3Image](MiniMaxH3Image/README.md) |
 | MiniMax M3 | [MiniMaxM3](MiniMaxM3/README.md) |
